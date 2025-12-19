@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<title>2D Shooter</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body{margin:0;background:#000;color:white;font-family:Arial;text-align:center;overflow:hidden;}
+canvas{display:none;margin:auto;background:#111;}
+.menu{
+    position:absolute;inset:0;
+    display:flex;flex-direction:column;
+    justify-content:center;align-items:center;
+    gap:15px;
+}
+button,select{
+    padding:12px 28px;
+    font-size:18px;
+    border-radius:8px;
+    border:none;
+    display:flex;
+    align-items:center;
+    gap:10px;
+    cursor:pointer;
+}
+button.locked{background:#555;cursor:not-allowed;color:#ccc;}
+button.back{background:#444;color:white;}
+img.weaponIcon{width:40px;height:40px;}
+</style>
+</head>
+<body>
+
+<!-- Головне меню -->
+<div id="mainMenu" class="menu">
+    <h1 id="title">2D SHOOTER</h1>
+    <div id="winsLabel">🏆 Перемоги: 0</div>
+    <div id="coinsLabel">💰 Монети: 0</div>
+    <button onclick="openDifficulty()" id="playBtn">Грати</button>
+    <button onclick="openShop()" id="shopBtn">Магазин</button>
+    <button onclick="openSettings()" id="settingsBtn">Налаштування</button>
+</div>
+
+<!-- Вибір складності -->
+<div id="difficultyMenu" class="menu" style="display:none">
+    <h2 id="diffText">Складність</h2>
+    <button id="easyBtn" onclick="selectDifficulty('easy')">Легко</button>
+    <button id="mediumBtn" onclick="selectDifficulty('medium')">Середній</button>
+    <button id="hardBtn" onclick="selectDifficulty('hard')">Складний</button>
+    <button class="back" onclick="backToMain()">Назад</button>
+</div>
+
+<!-- Вибір часу -->
+<div id="timeMenu" class="menu" style="display:none">
+    <h2 id="timeText">Тривалість рівня</h2>
+    <button onclick="startGame(60)">1 хв</button>
+    <button onclick="startGame(120)">2 хв</button>
+    <button onclick="startGame(180)">3 хв</button>
+    <button onclick="startGame(300)">5 хв</button>
+</div>
+
+<!-- Налаштування -->
+<div id="settingsMenu" class="menu" style="display:none">
+    <h2 id="settingsTitle">Налаштування</h2>
+    <label>Мова:</label>
+    <select onchange="setLanguage(this.value)">
+        <option value="uk">Українська</option>
+        <option value="en">English</option>
+    </select>
+    <label>Якість графіки:</label>
+    <select onchange="setQuality(this.value)">
+        <option value="high">Висока</option>
+        <option value="low">Низька</option>
+    </select>
+    <button class="back" onclick="backToMain()">Назад</button>
+</div>
+
+<!-- Магазин -->
+<div id="shopMenu" class="menu" style="display:none">
+    <h2 id="shopTitle">Магазин</h2>
+    <div id="shopItems"></div>
+    <button class="back" onclick="backToMain()">Назад</button>
+</div>
+
+<!-- Кінець гри -->
+<div id="endMenu" class="menu" style="display:none">
+    <h2 id="endText"></h2>
+    <button onclick="restartGame()">Заново</button>
+    <button class="back" onclick="goToMenu()">В меню</button>
+</div>
+
+<canvas id="game" width="400" height="600" tabindex="0"></canvas>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+/* Локальні дані */
+let coins = Number(localStorage.getItem("coins")||0);
+let wins = Number(localStorage.getItem("wins")||0);
+let ownedWeapons = JSON.parse(localStorage.getItem("ownedWeapons")) || {pistol:true};
+let currentWeapon = localStorage.getItem("currentWeapon") || "pistol";
+
+/* Глобальні змінні гри */
+let player,bullets,enemies,lives;
+let keys={},difficulty="easy";
+let enemySpeed,spawnRate,spawnInt;
+let LEVEL_TIME,startTime;
+let quality="high";
+
+/* Зброя */
+let weapons = {
+    pistol:{name:{uk:"Пістолет",en:"Pistol"},cost:0,type:"single",img:"https://i.ibb.co/2nQPSRH/pistol.png",spd:7},
+    uzi:{name:{uk:"Узі",en:"Uzi"},cost:100,type:"single",img:"https://i.ibb.co/f8w2zCh/uzi.png",spd:10},
+    ak:{name:{uk:"Калашников 47",en:"AK-47"},cost:5,type:"single",img:"https://i.ibb.co/2c2sTnJ/ak.png",spd:20},
+    shotgun:{name:{uk:"Дробовик",en:"Shotgun"},cost:1000,type:"spread",img:"https://i.ibb.co/5xZtT0X/shotgun.png",spd:7},
+    rpg:{name:{uk:"РПГ",en:"RPG"},cost:2500,type:"explosion",img:"https://i.ibb.co/ZK3TPwV/rpg.png",spd:15}
+};
+
+/* Тексти для мови */
+const texts={
+    uk:{play:"Грати",settings:"Налаштування",diff:"Складність",time:"Тривалість рівня",wins:"Перемоги",lose:"ТИ ПРОГРАВ",win:"РІВЕНЬ ПРОЙДЕНО"},
+    en:{play:"Play",settings:"Settings",diff:"Difficulty",time:"Level time",wins:"Wins",lose:"YOU LOST",win:"LEVEL COMPLETE"}
+};
+let lang="uk";
+
+/* --------------------- МЕНЮ --------------------- */
+function updateLabels(){
+    winsLabel.innerText=`🏆 ${texts[lang].wins}: ${wins}`;
+    coinsLabel.innerText=`💰 ${coins}`;
+}
+
+function setLanguage(l){
+    lang=l;
+    playBtn.innerText=texts[l].play;
+    settingsBtn.innerText=texts[l].settings;
+    diffText.innerText=texts[l].diff;
+    timeText.innerText=texts[l].time;
+    settingsTitle.innerText=texts[l].settings;
+    shopTitle.innerText = l==="uk"?"Магазин":"Shop";
+    renderShop();
+    updateLabels();
+}
+
+function openDifficulty(){
+    mainMenu.style.display="none";
+    difficultyMenu.style.display="flex";
+    updateLevelButtons();
+}
+
+function updateLevelButtons(){
+    mediumBtn.disabled=wins<5;
+    mediumBtn.className=wins<5?"locked":"";
+    hardBtn.disabled=wins<10;
+    hardBtn.className=wins<10?"locked":"";
+}
+
+function selectDifficulty(d){
+    if((d==="medium" && wins<5)||(d==="hard" && wins<10)) return;
+    difficulty=d;
+    difficultyMenu.style.display="none";
+    timeMenu.style.display="flex";
+}
+
+function openSettings(){
+    mainMenu.style.display="none";
+    settingsMenu.style.display="flex";
+}
+
+function openShop(){
+    mainMenu.style.display="none";
+    shopMenu.style.display="flex";
+    renderShop();
+}
+
+function backToMain(){
+    difficultyMenu.style.display="none";
+    settingsMenu.style.display="none";
+    timeMenu.style.display="none";
+    shopMenu.style.display="none";
+    mainMenu.style.display="flex";
+    updateLabels();
+}
+
+function goToMenu(){
+    endMenu.style.display="none";
+    canvas.style.display="none";
+    mainMenu.style.display="flex";
+    updateLabels();
+}
+
+function setQuality(q){
+    quality=q;
+    ctx.imageSmoothingEnabled=(q==="high");
+}
+
+/* --------------------- МАГАЗИН --------------------- */
+function renderShop(){
+    const shopDiv = document.getElementById("shopItems");
+    shopDiv.innerHTML = "";
+
+    for(let key in weapons){
+        const w = weapons[key];
+        const btn = document.createElement("button");
+
+        let text = "";
+        let disabled = false;
+
+        if(!ownedWeapons[key]){
+            text = `${w.name[lang]} - ${w.cost} 💰`;
+            if(coins < w.cost) disabled = true;
+        } else if(currentWeapon === key){
+            text = `${w.name[lang]} ✔ (${lang==="uk"?"Екіпіровано":"Equipped"})`;
+            disabled = true;
+        } else {
+            text = `${w.name[lang]} (${lang==="uk"?"Екіпірувати":"Equip"})`;
+        }
+
+        btn.innerHTML = `<img class="weaponIcon" src="${w.img}"> ${text}`;
+        if(disabled) btn.classList.add("locked");
+
+        btn.onclick = () => {
+            if(!ownedWeapons[key]){
+                if(coins >= w.cost){
+                    coins -= w.cost;
+                    ownedWeapons[key] = true;
+                    currentWeapon = key;
+                    localStorage.setItem("coins", coins);
+                    localStorage.setItem("ownedWeapons", JSON.stringify(ownedWeapons));
+                    localStorage.setItem("currentWeapon", currentWeapon);
+                }
+            } else {
+                currentWeapon = key;
+                localStorage.setItem("currentWeapon", currentWeapon);
+            }
+            renderShop();
+            updateLabels();
+        };
+
+        shopDiv.appendChild(btn);
+    }
+}
+
+/* --------------------- ГРА --------------------- */
+function startGame(sec){
+    LEVEL_TIME=sec*1000;
+    timeMenu.style.display="none";
+    canvas.style.display="block";
+    canvas.focus();
+    initGame();
+}
+
+function initGame(){
+    player={x:180,y:520,w:40,h:40,speed:5};
+    bullets=[];enemies=[];lives=3;
+    startTime=Date.now();
+    enemySpeed=difficulty==="easy"?1.3:difficulty==="medium"?2.3:3;
+    spawnRate=difficulty==="easy"?1500:difficulty==="medium"?1200:700;
+
+    clearInterval(spawnInt);
+    spawnInt=setInterval(()=>enemies.push({x:Math.random()*370,y:-40,w:30,h:30,spd:enemySpeed}),spawnRate);
+
+    document.addEventListener("keydown",e=>keys[e.key.toLowerCase()]=true);
+    document.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+    canvas.onmousedown=e=>{if(e.button===0) shoot();};
+
+    requestAnimationFrame(loop);
+}
+
+function restartGame(){
+    endMenu.style.display="none";
+    initGame();
+}
+
+function shoot(){
+    const w = weapons[currentWeapon];
+    if(w.type==="single"){
+        bullets.push({x:player.x+player.w/2-3,y:player.y-12,w:6,h:10,spd:w.spd});
+    } else if(w.type==="spread"){
+        bullets.push({x:player.x+player.w/2-3,y:player.y-12,w:6,h:10,spd:w.spd,dx:0});
+        bullets.push({x:player.x+player.w/2-3,y:player.y-12,w:6,h:10,spd:w.spd,dx:-2});
+        bullets.push({x:player.x+player.w/2-3,y:player.y-12,w:6,h:10,spd:w.spd,dx:2});
+    } else if(w.type==="explosion"){
+        bullets.push({x:player.x+player.w/2-3,y:player.y-12,w:6,h:10,spd:w.spd,expl:true});
+    }
+}
+
+function loop(){
+    ctx.clearRect(0,0,400,600);
+
+    if(keys["a"])player.x-=player.speed;
+    if(keys["d"])player.x+=player.speed;
+    player.x=Math.max(0,Math.min(360,player.x));
+
+    // гравець
+    ctx.fillStyle="lime";
+    ctx.fillRect(player.x,player.y,player.w,player.h);
+    // пістолет спереді
+    ctx.fillStyle="black";
+    ctx.fillRect(player.x+17,player.y-12,6,12);
+
+    // кулі
+    bullets.forEach((b,i)=>{
+        b.y-=b.spd;
+        if(b.dx)b.x+=b.dx;
+        ctx.fillStyle="yellow";
+        ctx.fillRect(b.x,b.y,b.w,b.h);
+        if(b.y<0) bullets.splice(i,1);
+    });
+
+    // вороги
+    enemies.forEach((e,ei)=>{
+        e.y+=e.spd;
+        ctx.fillStyle="red";
+        ctx.fillRect(e.x,e.y,e.w,e.h);
+
+        bullets.forEach((b,bi)=>{
+            if(b.x < e.x+e.w && b.x+b.w>e.x && b.y<e.y+e.h && b.y+b.h>e.y){
+                if(b.expl){
+                    enemies.forEach((en,eni)=>{
+                        const dx=(en.x+en.w/2)-(b.x+b.w/2);
+                        const dy=(en.y+en.h/2)-(b.y+b.h/2);
+                        if(Math.sqrt(dx*dx+dy*dy)<50) enemies.splice(eni,1),addCoins();
+                    });
+                } else enemies.splice(ei,1),addCoins();
+                bullets.splice(bi,1);
+            }
+        });
+
+        if(e.y+e.h>=player.y){
+            enemies.splice(ei,1);
+            lives--;
+        }
+    });
+
+    // серця
+    for(let i=0;i<lives;i++){
+        ctx.fillStyle="red";
+        ctx.beginPath();
+        ctx.arc(20+i*30,20,8,0,Math.PI*2);
+        ctx.fill();
+    }
+
+    // таймер та монети
+    let t=LEVEL_TIME-(Date.now()-startTime);
+    ctx.fillStyle="white";
+    ctx.fillText("⏱ "+Math.ceil(t/1000)+"с",330,20);
+    ctx.fillText("💰 "+coins,250,20);
+
+    if(lives<=0)return end(false);
+    if(t<=0)return end(true);
+
+    requestAnimationFrame(loop);
+}
+
+function addCoins(){
+    let amt=difficulty==="easy"?1:difficulty==="medium"?2:3;
+    coins+=amt;
+    localStorage.setItem("coins",coins);
+}
+
+function end(win){
+    clearInterval(spawnInt);
+    if(win){
+        wins++;
+        localStorage.setItem("wins",wins);
+    }
+    endText.innerText=win?texts[lang].win:texts[lang].lose;
+    endMenu.style.display="flex";
+    updateLabels();
+}
+
+updateLabels();
+</script>
+</body>
+</html>
